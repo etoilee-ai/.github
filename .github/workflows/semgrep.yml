@@ -1,0 +1,44 @@
+# Semgrep for etoilee-ai's repositories: fails a pull request that adds an ERROR-level finding. Findings already on the
+# base branch don't count. The Semgrep version and the rules are set here, for every repository that calls this.
+#
+# To use it, add .github/workflows/semgrep.yml to a repository:
+#
+#   name: Semgrep
+#   on: pull_request
+#   permissions:
+#     contents: read
+#   jobs:
+#     semgrep:
+#       uses: etoilee-ai/.github/.github/workflows/semgrep.yml@main
+#
+# The check is named "semgrep / scan". Rulesets match that name, so renaming either job blocks every merge that requires it.
+# A false positive gets a `nosemgrep: <rule id>` comment on its line, with the reason.
+#
+# This repository is public because public repositories can't call a workflow kept in a private one.
+name: Semgrep
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for the scan
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: scan
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the pull request's merge commit and its parents; HEAD^1 is the base branch
+          persist-credentials: false
+      - name: Scan for findings the pull request adds
+        run: |
+          pipx run semgrep==1.190.0 scan --config p/default --severity ERROR --error \
+            --metrics off --disable-version-check --baseline-commit "$(git rev-parse HEAD^1)" .
