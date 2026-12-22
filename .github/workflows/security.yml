@@ -18,7 +18,9 @@
 #
 # The check is named "security / scan". Rulesets match that name, so renaming either job blocks every merge that requires it.
 # A false positive gets a comment on its line, with the reason: `nosemgrep: <rule id>`, `betterleaks:allow` or
-# `zizmor: ignore[<rule id>]`. A real secret is revoked first: removing the commit doesn't take it off GitHub.
+# `zizmor: ignore[<rule id>]`. Betterleaks reads every commit, so its comment has to be in the commit that adds the line:
+# amend that commit, a later one doesn't clear it. A real secret is revoked first: removing the commit doesn't take it off
+# GitHub.
 #
 # This repository is public because public repositories can't call a workflow kept in a private one.
 name: Security
