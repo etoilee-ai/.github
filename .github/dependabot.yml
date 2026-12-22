@@ -1,0 +1,13 @@
+# The workflows pin their actions to a commit, and Dependabot raises no alert for a pinned action, so one pull request a
+# month moves the pins to the latest releases.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7 # time for a compromised release to be found out
+    groups:
+      actions:
+        patterns: ["*"]

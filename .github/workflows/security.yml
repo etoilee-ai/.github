@@ -1,0 +1,86 @@
+# Security checks for etoilee-ai's repositories. One job runs all of them, so a pull request costs one run and one
+# checkout. Each fails only on what the pull request brings in:
+#
+#   Semgrep      ERROR-level findings in code; findings already on the base branch don't count
+#   Betterleaks  secrets in any commit the pull request adds, even one a later commit removes
+#   zizmor       high-severity problems in GitHub Actions files, only when the pull request changes something in .github
+#
+# The versions and the rules are set here, for every repository that calls this. To use it, add
+# .github/workflows/security.yml to a repository:
+#
+#   name: Security
+#   on: pull_request
+#   permissions:
+#     contents: read
+#   jobs:
+#     security:
+#       uses: etoilee-ai/.github/.github/workflows/security.yml@main
+#
+# The check is named "security / scan". Rulesets match that name, so renaming either job blocks every merge that requires it.
+# A false positive gets a comment on its line, with the reason: `nosemgrep: <rule id>`, `betterleaks:allow` or
+# `zizmor: ignore[<rule id>]`. A real secret is revoked first: removing the commit doesn't take it off GitHub.
+#
+# This repository is public because public repositories can't call a workflow kept in a private one.
+name: Security
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for the scan
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: scan
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      # HEAD is the pull request's merge commit: HEAD^1 is the base branch, HEAD^2 the pull request's last commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads every commit the pull request adds
+          persist-credentials: false
+
+      - name: Code (Semgrep)
+        run: |
+          pipx run semgrep==1.190.0 scan --config p/default --severity ERROR --error \
+            --metrics off --disable-version-check --baseline-commit "$(git rev-parse HEAD^1)" .
+
+      # The patch comes from git because Betterleaks' own history scan skips what a merge commit changed, such as a key
+      # added while resolving a conflict. The filter drops low-confidence matches that don't look generated: a real
+      # password is random, has a digit and no spaces, unlike test passwords and interface text.
+      - name: Secrets (Betterleaks)
+        if: ${{ !cancelled() }}
+        env:
+          BETTERLEAKS_CONFIG_TOML: |
+            filter = '''finding["confidence"] == "low" && (entropy(finding["secret"]) < 3.5 || !matchesAny(finding["secret"], [`^[!-~]*[0-9][!-~]*$`]))'''
+            [extend]
+            useDefault = true
+        run: |
+          set -o pipefail
+          git log -p --remerge-diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ HEAD^1..HEAD^2 |
+            pipx run --spec betterleaks-cli==2.0.3 betterleaks stdin --git-diff --redact --no-banner
+
+      - name: GitHub Actions files (zizmor)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }} # to look up the actions in use, such as known vulnerabilities
+          ZIZMOR_CONFIG_YAML: |
+            rules:
+              unpinned-uses:
+                config:
+                  policies:
+                    etoilee-ai/*: ref-pin # our own shared workflows are called at @main
+                    "*": hash-pin
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github; then
+            echo "Nothing in .github changed"
+            exit 0
+          fi
+          printf '%s' "$ZIZMOR_CONFIG_YAML" > "$RUNNER_TEMP/zizmor.yml"
+          pipx run zizmor==1.33.1 --config "$RUNNER_TEMP/zizmor.yml" --min-severity high --no-progress .
